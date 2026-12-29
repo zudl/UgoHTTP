@@ -4,6 +4,12 @@ All notable changes to this package are documented here, following [Keep a Chang
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-29
+
+### Fixed
+
+- `Shutdown` and `Dispose` no longer wait for pending DNS lookups, which stalled Play Mode exit, domain reload and app quit for seconds.
+
 ## [0.3.1] - 2026-11-20
 
 ### Fixed

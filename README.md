@@ -47,7 +47,7 @@ Unity 6000.3 or newer, IL2CPP or Mono. Android, iOS, macOS, Windows and Linux; N
 Add to `dependencies` in `Packages/manifest.json`, pinned to a release tag of the `upm` branch:
 
 ```json
-"com.ugohttp.core": "https://github.com/zudl/UgoHTTP.git?path=package#v0.3.1"
+"com.ugohttp.core": "https://github.com/zudl/UgoHTTP.git?path=package#v0.3.2"
 ```
 
 <details>

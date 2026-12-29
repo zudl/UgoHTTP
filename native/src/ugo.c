@@ -1998,7 +1998,9 @@ int32_t ugo_client_create(const ugo_client_config *config, ugo_client **out_clie
     }
     c->insecure = config->flags & UGO_CLIENT_TLS_INSECURE_DEV;
     c->multi = curl_multi_init();
+    /* getaddrinfo cannot be interrupted: joining its thread would hold shutdown for a whole DNS timeout. */
     if(!c->multi ||
+       curl_multi_setopt(c->multi, CURLMOPT_QUICK_EXIT, 1L) != CURLM_OK ||
        curl_multi_setopt(c->multi, CURLMOPT_MAX_TOTAL_CONNECTIONS, to_long(config->max_total_connections)) != CURLM_OK) {
         client_free(c);
         return UGO_E_NOMEM;

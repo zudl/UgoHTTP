@@ -12,7 +12,9 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -2576,6 +2578,74 @@ static void test_shutdown_inflight(void)
     ugo_client_destroy(c);
 }
 
+#define BLOCKED_NAME "blocked-resolver.test"
+
+static pthread_mutex_t resolver_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t resolver_cond = PTHREAD_COND_INITIALIZER;
+static int resolver_entered, resolver_left;
+static bool resolver_open;
+
+/* Overrides the system function for the statically linked curl. */
+int getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **result)
+{
+    if(node && !strcmp(node, BLOCKED_NAME)) {
+        struct timespec end;
+        clock_gettime(CLOCK_REALTIME, &end);
+        end.tv_sec += 10;
+        pthread_mutex_lock(&resolver_lock);
+        resolver_entered++;
+        pthread_cond_broadcast(&resolver_cond);
+        while(!resolver_open && !pthread_cond_timedwait(&resolver_cond, &resolver_lock, &end))
+            ;
+        resolver_left++;
+        pthread_cond_broadcast(&resolver_cond);
+        pthread_mutex_unlock(&resolver_lock);
+        return EAI_FAIL;
+    }
+    int (*system_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **) =
+        (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))dlsym(RTLD_NEXT, "getaddrinfo");
+    return system_getaddrinfo(node, service, hints, result);
+}
+
+static int resolver_wait(const int *counter, int target)
+{
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += 15;
+    pthread_mutex_lock(&resolver_lock);
+    while(*counter < target && !pthread_cond_timedwait(&resolver_cond, &resolver_lock, &end))
+        ;
+    int value = *counter;
+    pthread_mutex_unlock(&resolver_lock);
+    return value;
+}
+
+static void test_shutdown_blocked_resolver(void)
+{
+    ugo_client *c = client_new(2);
+    CHECK(c);
+    ugo_request r = get_request("http://" BLOCKED_NAME "/");
+    track t = {0};
+    CHECK_EQ(ugo_submit(c, &r, &t.id), UGO_OK);
+    CHECK(resolver_wait(&resolver_entered, 1) >= 1);
+    CHECK_EQ(ugo_client_shutdown(c), UGO_OK);
+    bool drained = drain(c, &t, 1, 1000);
+    ugo_client_destroy(c);
+
+    pthread_mutex_lock(&resolver_lock);
+    int left = resolver_left;
+    resolver_open = true;
+    int entered = resolver_entered;
+    pthread_cond_broadcast(&resolver_cond);
+    pthread_mutex_unlock(&resolver_lock);
+    CHECK(resolver_wait(&resolver_left, entered) >= entered);
+    CHECK_EQ(left, 0);
+    CHECK(drained);
+    CHECK_EQ(t.completed, 1);
+    CHECK_EQ(t.done.error_class, UGO_CLASS_ABORTED);
+    CHECK_EQ(t.done.detail, UGO_DETAIL_SHUTDOWN);
+}
+
 struct shutdown_racer {
     ugo_client *c;
     int32_t result;
@@ -4618,6 +4688,7 @@ static const struct test tests[] = {
     {"no_consumer_completes", test_no_consumer},
     {"progress_changes_only", test_progress_partial_drain},
     {"shutdown_inflight_and_waiters", test_shutdown_inflight},
+    {"shutdown_blocked_resolver", test_shutdown_blocked_resolver},
     {"concurrent_shutdown", test_concurrent_shutdown},
     {"destroy", test_destroy},
     {"shutdown_all", test_shutdown_all},
